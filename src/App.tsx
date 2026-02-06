@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { LandingView } from './components/LandingView';
 import { AppView } from './components/AppView';
 import { SettingsView } from './components/SettingsView';
@@ -159,7 +159,7 @@ export default function App() {
     }
   };
 
-const streak = calculateStreak(state.history);
+  const streak = useMemo(() => calculateStreak(state.history), [state.history]);
 
   // Load history when user logs in
   useEffect(() => {
