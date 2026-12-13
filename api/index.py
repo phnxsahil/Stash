@@ -195,7 +195,7 @@ async def recognize_reel(req: ReelRequest, request: Request):
         )
     
     if not settings.GEMINI_API_KEY:
-        logger.warning("Gemini API Key missing. Genre detection will be disabled.")
+        logger.debug("Gemini API Key not set. Genre detection uses Spotify artist tags instead.")
 
     # 1. START DOWNLOAD FIRST (it is the fallback and usually the winner)
     loop = asyncio.get_running_loop()
@@ -550,60 +550,113 @@ class RemoveTrackRequest(BaseModel):
     track_id: str
     playlist_id: str = "1"  # Default to liked songs
 
-# Helper: AI Genre Detection
-def detect_genre_with_gemini(track_name: str, artist_name: str) -> str:
-    """Detect music genre using Gemini AI."""
-    try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={settings.GEMINI_API_KEY}"
-        prompt = f"What is the primary music genre of the song '{track_name}' by '{artist_name}'? Return only ONE word (e.g., Techno, House, Pop, Rock, Ambient). Do not write sentences."
-        
-        payload = {
-            "contents": [{
-                "parts": [{"text": prompt}]
-            }]
-        }
-        
-        response = requests.post(url, json=payload)
-        response.raise_for_status()
-        data = response.json()
-        
-        vibe = data['candidates'][0]['content']['parts'][0]['text'].strip().replace(".", "")
-        return vibe
-    except Exception as e:
-        logger.warning("Gemini Genre Error: %s", e)
+# Helper: Genre detection from Spotify's own artist tags.
+# This used to call gemini-1.5-flash, a model Google retired, so every save was
+# silently landing in a playlist called "Stash: Unknown". Spotify already knows
+# the artist's genres, so this needs no extra key and no extra cost.
+def detect_genre_from_spotify(track_info: dict) -> str:
+    """Return a single playlist-friendly genre label for a Spotify track."""
+    current_sp = sp or get_spotify_client()
+    if not current_sp:
         return "Unknown"
+    try:
+        artists = track_info.get("artists") or []
+        artist_id = artists[0].get("id") if artists else None
+        if not artist_id:
+            return "Unknown"
+        artist = current_sp.artist(artist_id)
+        genres = [g for g in (artist.get("genres") or []) if g]
+    except Exception as e:
+        logger.warning("Spotify genre lookup failed: %s", e)
+        return "Unknown"
+    if not genres:
+        return "Unknown"
+    # Spotify tags read like "uk drill" or "alternative r&b". The first one is
+    # the closest thing to a primary genre, and title case reads well in a
+    # playlist name.
+    return genres[0].replace("-", " ").title()
 
 class AnalyzeVibeRequest(BaseModel):
     songs: list[str] # List of "Song - Artist" strings
 
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str
+
+
+@app.post("/refresh_token")
+def refresh_spotify_token(request: RefreshTokenRequest) -> dict:
+    """Trade a Spotify refresh token for a fresh access token.
+
+    Supabase issues a Spotify provider_token once at sign-in and never renews
+    it, and Spotify tokens last an hour. Without this, every save after the
+    first hour failed while the app still said "saved". The client secret lives
+    here on the server, so the browser never needs it.
+    """
+    if not settings.SPOTIFY_CLIENT_ID or not settings.SPOTIFY_CLIENT_SECRET:
+        raise HTTPException(status_code=503, detail="Spotify API credentials are not configured on the server.")
+    if not request.refresh_token:
+        raise HTTPException(status_code=400, detail="Missing refresh token.")
+
+    try:
+        res = requests.post(
+            "https://accounts.spotify.com/api/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": request.refresh_token,
+            },
+            auth=(settings.SPOTIFY_CLIENT_ID, settings.SPOTIFY_CLIENT_SECRET),
+            timeout=15,
+        )
+    except Exception as e:
+        logger.error("Spotify token refresh error: %s", e)
+        raise HTTPException(status_code=502, detail="Could not reach Spotify to refresh the session.")
+
+    if res.status_code != 200:
+        logger.warning("Spotify rejected refresh token: %s %s", res.status_code, res.text[:200])
+        body = {}
+        try:
+            body = res.json()
+        except Exception:
+            pass
+        # invalid_client means the server's own Spotify credentials are wrong,
+        # which is a deploy problem, not an expired user session.
+        if body.get("error") == "invalid_client":
+            raise HTTPException(status_code=503, detail="Spotify credentials on the server are wrong. Check SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET.")
+        raise HTTPException(status_code=401, detail="Spotify session expired. Connect Spotify again.")
+
+    payload = res.json()
+    return {
+        "access_token": payload["access_token"],
+        "expires_in": payload.get("expires_in", 3600),
+        "refresh_token": payload.get("refresh_token"),
+    }
+
 @app.post("/analyze_vibe")
 def analyze_vibe_summary(request: AnalyzeVibeRequest) -> dict:
-    """Analyze user's music vibe using AI."""
-    logger.debug("Analyzing Vibe for %d songs...", len(request.songs))
-    if not request.songs:
+    """Describe recent listening in one line, computed locally.
+
+    This also used to call gemini-1.5-flash, so every request quietly returned
+    a canned fallback line. It now reads the songs the app already sends and
+    needs no external key.
+    """
+    songs = [s.strip() for s in request.songs if s and s.strip()]
+    logger.debug("Analyzing Vibe for %d songs...", len(songs))
+    if not songs:
         return {"vibe": "No music yet! Start stashing to find your vibe."}
-    
-    try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={settings.GEMINI_API_KEY}"
-        song_list = ", ".join(request.songs[:20]) # Limit to last 20 to save tokens
-        prompt = f"Here is a user's recently liked music: {song_list}. In one short, fun sentence (max 10 words), describe their current 'music vibe' or mood. Be creative like Spotify Wrapped. Example: 'Melancholic late-night techno drive by yourself.'"
-        
-        payload = {
-            "contents": [{
-                "parts": [{"text": prompt}]
-            }]
-        }
-        
-        res = requests.post(url, json=payload)
-        res.raise_for_status()
-        data = res.json()
-        
-        vibe = data['candidates'][0]['content']['parts'][0]['text'].strip()
-        logger.debug("Vibe Result: %s", vibe)
-        return {"vibe": vibe}
-    except Exception as e:
-        logger.error("Vibe Error: %s", e)
-        return {"vibe": "Eclectic and mysterious."}
+
+    recent = songs[:20]
+    counts = defaultdict(int)
+    for entry in recent:
+        artist = entry.split(" - ")[-1].strip() if " - " in entry else entry
+        counts[artist] += 1
+
+    top_artist, top_count = max(counts.items(), key=lambda kv: kv[1])
+    total = len(recent)
+    if top_count >= 3:
+        return {"vibe": f"{top_artist} on repeat, with a few detours."}
+    if len(counts) == total:
+        return {"vibe": f"{total} songs, {total} different artists. No repeats."}
+    return {"vibe": f"Mostly {top_artist}, plus {total - top_count} other voices."}
 
 @app.post("/save_track")
 def save_track_to_spotify(request: SaveWebTrackRequest) -> dict:
@@ -622,8 +675,8 @@ def save_track_to_spotify(request: SaveWebTrackRequest) -> dict:
         track_name = track_info['name']
         artist_name = track_info['artists'][0]['name']
 
-        # 2. Detect Genre (Always run this now for Analytics)
-        genre = detect_genre_with_gemini(track_name, artist_name)
+        # 2. Detect Genre from Spotify's own artist tags (no extra API key)
+        genre = detect_genre_from_spotify(track_info)
         logger.info("Genre: %s", genre)
         
         playlist_name = "Stash: " + genre
