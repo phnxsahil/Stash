@@ -94,6 +94,79 @@ logger.log('API Config:', {
   CANDIDATES: backendCandidates
 });
 
+// --- Spotify access token cache -------------------------------------------
+// Supabase hands out a Spotify provider_token once, at sign-in, and never
+// refreshes it. Spotify access tokens live one hour, so after that every save
+// failed while the app still said "saved". We keep the token plus the
+// provider_refresh_token locally and trade the refresh token for a new access
+// token through our own backend, which holds the Spotify client secret.
+const SPOTIFY_TOKEN_KEY = 'stash.spotify.token.v1';
+const SPOTIFY_TOKEN_LIFETIME_MS = 3_300_000; // ~55 min, Spotify tokens last an hour
+
+export interface StoredSpotifyToken {
+  access_token: string;
+  refresh_token?: string;
+  expires_at: number;
+}
+
+function loadSpotifyToken(): StoredSpotifyToken | null {
+  try {
+    const raw = window.localStorage.getItem(SPOTIFY_TOKEN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredSpotifyToken;
+    return parsed && parsed.access_token ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSpotifyToken(token: StoredSpotifyToken): void {
+  try {
+    window.localStorage.setItem(SPOTIFY_TOKEN_KEY, JSON.stringify(token));
+  } catch {
+    // Private mode or a full quota: the app still works, it just refreshes more.
+  }
+}
+
+export function clearSpotifyToken(): void {
+  try {
+    window.localStorage.removeItem(SPOTIFY_TOKEN_KEY);
+  } catch {
+    // nothing to clean up
+  }
+}
+
+async function refreshSpotifyToken(refreshToken: string): Promise<StoredSpotifyToken | null> {
+  try {
+    const res = await fetchBackend('/refresh_token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (!res.ok) {
+      // A rejected refresh token means the user has to sign in again.
+      logger.warn(`Spotify token refresh rejected (${res.status})`);
+      clearSpotifyToken();
+      return null;
+    }
+    const data = await res.json();
+    if (!data?.access_token) {
+      clearSpotifyToken();
+      return null;
+    }
+    const next: StoredSpotifyToken = {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token || refreshToken,
+      expires_at: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+    };
+    saveSpotifyToken(next);
+    return next;
+  } catch (err) {
+    logger.error('Spotify token refresh failed:', err);
+    return null;
+  }
+}
+
 export const api = {
   async connectSpotify(): Promise<void> {
     const redirectUrl = window.location.origin;
@@ -129,6 +202,7 @@ export const api = {
 
   async logoutUser(): Promise<void> {
     logger.log('API: logoutUser()');
+    clearSpotifyToken();
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
   },
@@ -198,16 +272,38 @@ export const api = {
   },
 
   async getSpotifyToken(): Promise<string | null> {
+    const cached = loadSpotifyToken();
+    if (cached && cached.expires_at > Date.now() + 60_000) {
+      return cached.access_token;
+    }
+
     const { data: { session }, error } = await supabase.auth.getSession();
     if (error) {
       logger.error('Supabase: Session fetch error:', error);
-      return null;
     }
-    const token = session?.provider_token || null;
-    if (!token && session) {
-      logger.warn('Supabase: Session exists but provider_token is MISSING (expired or refresh failed)');
+
+    // A fresh sign-in carries a brand new provider token. Use it and cache it.
+    if (session?.provider_token) {
+      const fresh: StoredSpotifyToken = {
+        access_token: session.provider_token,
+        refresh_token: session.provider_refresh_token || cached?.refresh_token,
+        expires_at: Date.now() + SPOTIFY_TOKEN_LIFETIME_MS,
+      };
+      saveSpotifyToken(fresh);
+      return fresh.access_token;
     }
-    return token;
+
+    // Otherwise trade the stored refresh token for a new access token.
+    const refreshToken = cached?.refresh_token || session?.provider_refresh_token;
+    if (refreshToken) {
+      const refreshed = await refreshSpotifyToken(refreshToken);
+      if (refreshed) return refreshed.access_token;
+    }
+
+    if (cached) {
+      logger.warn('Spotify token expired and could not be refreshed. Sign in again.');
+    }
+    return null;
   },
 
   async saveToSpotifyLibrary(trackId: string): Promise<boolean> {
@@ -271,29 +367,36 @@ export const api = {
     let savedPlaylistName = '';
     let genre = 'Unknown'; // Default value
 
-    // Call Backend to Save (Handles Smart Stash & Spotify)
+    // Call Backend to Save (Handles Smart Stash & Spotify).
+    // A failed Spotify save must surface as an error: recording it as saved is
+    // what made "songs add nahi ho rahe" invisible.
     const token = await this.getSpotifyToken();
-    if (token && song.id && song.id.length > 15 && !song.id.includes('.')) {
-      try {
-        const res = await fetchBackend('/save_track', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            token: token,
-            track_id: song.id,
-            playlist_id: playlistId || '1'
-          })
-        });
-        const data = await res.json();
-        if (data.success && data.playlist_name) {
-          savedPlaylistName = data.playlist_name;
-        }
-        genre = data.genre || 'Unknown'; // Extract genre from backend response
-        logger.log("Backend Save Success:", data);
-      } catch (err) {
-        logger.error("Backend Save Error:", err);
-      }
+    if (!token) {
+      throw new Error('Spotify session expired. Tap Connect with Spotify and sign in again.');
     }
+    if (!song.id || song.id.length < 15 || song.id.includes('.')) {
+      throw new Error('No Spotify match for this track, so nothing was saved.');
+    }
+
+    const res = await fetchBackend('/save_track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: token,
+        track_id: song.id,
+        playlist_id: playlistId || '1'
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      logger.error("Backend Save Failed:", res.status, data);
+      throw new Error(data.detail || data.error || `Spotify rejected the save (${res.status}).`);
+    }
+    if (data.playlist_name) {
+      savedPlaylistName = data.playlist_name;
+    }
+    genre = data.genre || 'Unknown'; // Extract genre from backend response
+    logger.log("Backend Save Success:", data);
 
     // Save to Supabase with FULL payload (all columns now exist!)
     let savedSong: Song | null = null;
