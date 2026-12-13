@@ -134,8 +134,10 @@ class Settings:
 
     def validate(self) -> bool:
         """Validate that all required environment variables are set."""
+        # GEMINI_API_KEY is no longer required: genre detection and the vibe
+        # line are computed from Spotify data, and the model it called was
+        # retired by Google.
         required_vars = {
-            "GEMINI_API_KEY": self.GEMINI_API_KEY,
             "SPOTIFY_CLIENT_ID": self.SPOTIFY_CLIENT_ID,
             "SPOTIFY_CLIENT_SECRET": self.SPOTIFY_CLIENT_SECRET,
         }
