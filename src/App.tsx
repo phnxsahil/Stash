@@ -377,7 +377,11 @@ export default function App() {
       toast.success(`"${song.song}" added to your library!`);
     } catch (error) {
       logger.error('Failed to add track:', error);
-      toast.error('Failed to add song to library');
+      const message = error instanceof Error ? error.message : 'Failed to add song to library';
+      if (message.toLowerCase().includes('spotify session')) {
+        setState((prev) => ({ ...prev, hasSpotifyToken: false }));
+      }
+      toast.error(message);
     }
   };
 
