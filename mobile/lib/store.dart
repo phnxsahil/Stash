@@ -34,6 +34,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool connecting = false;
   String? connectionError;
 
+  /// Stops the connect button from spinning forever when the sign-in never
+  /// comes back (for example when the redirect URL is not registered).
+  Timer? _connectWatchdog;
+
   /// A link handed over by the Android share sheet, waiting for the Capture screen.
   String? pendingSharedLink;
   static const MethodChannel _shareChannel = MethodChannel('stash/share');
@@ -168,6 +172,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     );
     connectionError = null;
     connecting = false;
+    _connectWatchdog?.cancel();
     _persistSpotify();
   }
 
@@ -196,7 +201,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       connectionError = 'Spotify sign-in could not start: $error';
       connecting = false;
       notifyListeners();
+      return;
     }
+    // The browser is open now. Wait for the link back, but never forever: when
+    // stash://auth-callback is not registered in Supabase nothing comes back,
+    // and the button would sit on "Opening Spotify..." for good.
+    _connectWatchdog?.cancel();
+    _connectWatchdog = Timer(const Duration(seconds: 60), () {
+      if (!connecting || spotify != null) return;
+      connecting = false;
+      connectionError = 'Spotify never sent you back to Stash. In Supabase, open '
+          'Authentication then URL Configuration and add stash://auth-callback '
+          'to the redirect URLs. Then tap Connect Spotify again.';
+      notifyListeners();
+    });
   }
 
   Future<void> disconnectSpotify() async {
