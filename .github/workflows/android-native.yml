@@ -1,0 +1,83 @@
+name: Build Stash Android app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack the app source
+        run: |
+          base64 -d mobile-app.tgz.b64 > mobile-app.tgz
+          tar xzf mobile-app.tgz
+          test -f mobile/pubspec.yaml
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Generate the Android folder and apply the Stash setup
+        working-directory: mobile
+        run: |
+          flutter create --platforms=android --org app.vercel --project-name stashyourmusic .
+          python3 tool/prepare_android.py
+
+      - name: Dependencies
+        working-directory: mobile
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: mobile
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        working-directory: mobile
+        run: flutter test
+
+      - name: Build the APK
+        working-directory: mobile
+        run: flutter build apk --debug
+
+      - name: Check the APK exists
+        run: |
+          APK=mobile/build/app/outputs/flutter-apk/app-debug.apk
+          test -s "$APK"
+          ls -lh "$APK"
+
+      - name: Name the download
+        run: cp mobile/build/app/outputs/flutter-apk/app-debug.apk mobile/build/app/outputs/flutter-apk/stash-native-debug.apk
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-native-v1
+          name: Stash Android (native Flutter build)
+          body: |
+            A real Flutter app: its own screens, no webview, no PWA inside a shell.
+          files: mobile/build/app/outputs/flutter-apk/stash-native-debug.apk
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
