@@ -856,11 +856,12 @@ def remove_track_from_spotify(request: RemoveTrackRequest) -> dict:
             failed_targets.append("that playlist")
 
     if failed_targets:
+        where = " or ".join(failed_targets)
         raise HTTPException(
             status_code=502,
             detail=(
-                "Spotify did not remove this song from " + " or ".join(failed_targets) +
-                ". It is still in your library, so it was left in Stash too."
+                f"Spotify did not remove this song from {where}, so it is still there. "
+                "It was left in Stash too - try again in a moment."
             ),
         )
 
