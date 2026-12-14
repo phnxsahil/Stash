@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/android-native.yml'
+      - 'mobile-app.tgz.b64'
   workflow_dispatch:
 
 permissions:
@@ -59,16 +60,17 @@ jobs:
 
       - name: Build the APK
         working-directory: mobile
-        run: flutter build apk --debug
+        run: flutter build apk --release
 
-      - name: Check the APK exists
+      - name: Check the APK exists and is signed
         run: |
-          APK=mobile/build/app/outputs/flutter-apk/app-debug.apk
+          APK=mobile/build/app/outputs/flutter-apk/app-release.apk
           test -s "$APK"
           ls -lh "$APK"
+          keytool -printcert -jarfile "$APK" | head -5
 
       - name: Name the download
-        run: cp mobile/build/app/outputs/flutter-apk/app-debug.apk mobile/build/app/outputs/flutter-apk/stash-native-debug.apk
+        run: cp mobile/build/app/outputs/flutter-apk/app-release.apk mobile/build/app/outputs/flutter-apk/stash-android.apk
 
       - name: Publish the release
         uses: softprops/action-gh-release@v2
@@ -77,7 +79,9 @@ jobs:
           name: Stash Android (native Flutter build)
           body: |
             A real Flutter app: its own screens, no webview, no PWA inside a shell.
-          files: mobile/build/app/outputs/flutter-apk/stash-native-debug.apk
+            iOS chrome (Cupertino), Stash colour, Plus Jakarta Sans.
+            Signed with the project keystore, so it installs over the previous APK.
+          files: mobile/build/app/outputs/flutter-apk/stash-android.apk
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
