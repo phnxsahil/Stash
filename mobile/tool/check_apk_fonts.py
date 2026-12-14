@@ -89,6 +89,16 @@ def main(argv: list[str]) -> int:
     if problems:
         for problem in problems:
             print("FONT CHECK FAILED: " + problem, file=sys.stderr)
+        # Dump what the package actually contains, so the reason is in the log
+        # instead of needing a second run to find out.
+        print("--- FontManifest.json ---", file=sys.stderr)
+        print(manifest, file=sys.stderr)
+        print("--- font files in the APK ---", file=sys.stderr)
+        for name in names:
+            if name.lower().endswith((".ttf", ".otf")):
+                print(name, file=sys.stderr)
+        print("--- pubspec dependencies ---", file=sys.stderr)
+        print((ROOT / "pubspec.yaml").read_text()[:800], file=sys.stderr)
         return 1
 
     print("font check passed: " + ", ".join(sorted(used)) + " bundled")
