@@ -132,6 +132,19 @@ class Settings:
             len(self.YTDLP_COOKIES_YOUTUBE),
         )
 
+        # A cookie file without sessionid is a logged-out browser export: it
+        # looks configured but every Instagram request is anonymous, and
+        # Instagram gates most posts for anonymous callers. Say so once, at
+        # startup, instead of letting it look like a download bug.
+        for idx, cookie_text in enumerate(self.YTDLP_COOKIES_INSTAGRAM, 1):
+            if 'sessionid' not in cookie_text:
+                logger.warning(
+                    "Instagram cookie set %d has no sessionid - requests will be "
+                    "anonymous and private/gated posts will fail. Re-export cookies "
+                    "while logged in.",
+                    idx,
+                )
+
     def validate(self) -> bool:
         """Validate that all required environment variables are set."""
         # GEMINI_API_KEY is no longer required: genre detection and the vibe

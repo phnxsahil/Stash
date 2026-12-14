@@ -221,7 +221,7 @@ async def recognize_reel(req: ReelRequest, request: Request):
     audio_filename = await download_task
     if not audio_filename:
         # Return 422 (Unprocessable Entity) instead of 500 so frontend handles it gracefully
-        raise HTTPException(status_code=422, detail="Could not download audio. Instagram might be blocking the request. Try a different link.")
+        raise HTTPException(status_code=422, detail=_download_failure_detail(req.url))
 
     try:
         # 2. ASK SHAZAM (Audio Fingerprinting) with Retry Logic
@@ -306,8 +306,10 @@ def _cookies_configured_for(url: str) -> bool:
     if is_youtube:
         return bool(settings.YTDLP_COOKIES_YOUTUBE)
     if is_instagram:
-        return bool(settings.YTDLP_COOKIES_INSTAGRAM)
-    return bool(settings.YTDLP_COOKIES_INSTAGRAM)
+        # A set without sessionid cannot authenticate anything: skip the
+        # doomed authenticated attempt and go straight to the public route.
+        return any('sessionid' in c for c in settings.YTDLP_COOKIES_INSTAGRAM)
+    return any('sessionid' in c for c in settings.YTDLP_COOKIES_INSTAGRAM)
 
 def _strip_brackets(text: str) -> str:
     return re.sub(r'[\(\[][^\)\]]*[\)\]]', ' ', text)
@@ -379,6 +381,42 @@ async def _cleanup_download(task) -> None:
 # survive two yt-dlp + deno + ffmpeg runs at once.
 _ytdlp_lock = threading.Semaphore(1)
 
+# Instagram answers its login wall to the mobile-Safari UA this backend used
+# to send on every request, so every reel died with "empty media response" /
+# "No video formats found" even though the same link extracted fine without
+# it. Instagram's public webpage route keeps working with a plain desktop UA.
+_MOBILE_UA = (
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15 '
+    '(KHTML, like Gecko) Version/14.0 Mobile/15E148 Safari/604.1'
+)
+_DESKTOP_UA = (
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+)
+
+# Last yt-dlp failure per URL, so the API can say why a link did not work
+# (no video in the post / no audio / needs a login) instead of guessing.
+_download_errors: dict = {}
+
+
+def _remember_download_error(url: str, message: str) -> None:
+    if len(_download_errors) > 50:
+        _download_errors.clear()
+    _download_errors[url] = message
+
+
+def _download_failure_detail(url: str) -> str:
+    """Turn the last yt-dlp error for this URL into something a person can act on."""
+    raw = (_download_errors.get(url) or '').lower()
+    if 'no video in this post' in raw:
+        return 'That Instagram link has no video - it is a photo or carousel post.'
+    if 'obtain file audio codec' in raw or 'no audio' in raw:
+        return 'That video has no audio track, so there is nothing to identify.'
+    if 'empty media response' in raw or 'restricted' in raw or 'login' in raw:
+        return ('That Instagram post is not public. Instagram only serves it to a '
+                'logged-in account (private, deleted or age-restricted).')
+    return 'Could not download audio. Instagram might be blocking the request. Try a different link.'
+
 def download_audio(url: str, start: float = 0.0) -> Optional[str]:
     """Downloads an 8s audio window starting at `start` seconds.
     With cookies configured, go straight to them; otherwise cookieless first."""
@@ -412,13 +450,21 @@ def _download_with_options(url: str, use_cookies: bool = False, start: float = 0
             # SPEED: Only download an 8 second window (Shazam identifies in ~5s)
             'download_ranges': lambda info, ydl, s=start: [{'start_time': s, 'end_time': s + 8}],
             'noplaylist': True,
-            'http_headers': {
-                'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.0 Mobile/15E148 Safari/604.1',
+        }
+
+        # Instagram gates the mobile-Safari UA; YouTube still wants it.
+        if is_instagram:
+            ydl_opts['http_headers'] = {
+                'User-Agent': _DESKTOP_UA,
+                'Accept-Language': 'en-US,en;q=0.9',
+            }
+        else:
+            ydl_opts['http_headers'] = {
+                'User-Agent': _MOBILE_UA,
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
                 'Accept-Language': 'en-US,en;q=0.9',
                 'Sec-Fetch-Mode': 'navigate',
             }
-        }
 
         # Add cookies with rotation support based on platform
         if use_cookies:
@@ -431,7 +477,10 @@ def _download_with_options(url: str, use_cookies: bool = False, start: float = 0
                 platform_name = "YouTube"
                 cookie_file = '/tmp/youtube_cookies.txt'
             elif is_instagram and settings.YTDLP_COOKIES_INSTAGRAM:
-                cookies_content = random.choice(settings.YTDLP_COOKIES_INSTAGRAM)
+                # Prefer a set that actually carries a sessionid; a logged-out
+                # export authenticates nothing.
+                usable = [c for c in settings.YTDLP_COOKIES_INSTAGRAM if 'sessionid' in c]
+                cookies_content = random.choice(usable or settings.YTDLP_COOKIES_INSTAGRAM)
                 platform_name = "Instagram"
                 cookie_file = '/tmp/instagram_cookies.txt'
             elif settings.YTDLP_COOKIES_INSTAGRAM:
@@ -475,9 +524,13 @@ def _download_with_options(url: str, use_cookies: bool = False, start: float = 0
                 ydl.download([url])
         
         files = glob.glob(f"{filename}*")
-        return files[0] if files else None
+        if files:
+            return files[0]
+        _remember_download_error(url, 'yt-dlp finished without producing a file')
+        return None
     except Exception as e:
         logger.error("Download Error: %s", e)
+        _remember_download_error(url, str(e))
         return None
 
 def search_spotify_strict(track: str, artist: str) -> dict:
@@ -519,17 +572,20 @@ def search_spotify_strict(track: str, artist: str) -> dict:
     # Prefer exact matches, fall back to partial, then all results
     candidates = exact_matches or partial_matches or items
     
-    # SORT BY POPULARITY (Fixes the "Cover Song" issue)
-    candidates.sort(key=lambda x: x['popularity'], reverse=True)
+    # SORT BY POPULARITY (Fixes the "Cover Song" issue). Spotify no longer
+    # returns 'popularity' on search results for this app tier, so rank on it
+    # only when it is there; without it, Spotify's relevance order stands.
+    candidates.sort(key=lambda x: x.get('popularity', 0), reverse=True)
     best = candidates[0]
     
-    logger.debug("Spotify Match (Popularity %d): %s by %s", best['popularity'], best['name'], best['artists'][0]['name'])
+    logger.debug("Spotify Match (Popularity %s): %s by %s", best.get('popularity'), best['name'], best['artists'][0]['name'])
 
+    album_images = (best.get('album') or {}).get('images') or []
     result = {
         "success": True,
         "track": best['name'],
         "artist": best['artists'][0]['name'],
-        "album_art": best['album']['images'][0]['url'],
+        "album_art": album_images[0]['url'] if album_images else None,
         "spotify_uri": best['uri'],
         "spotify_url": best['external_urls']['spotify'],
         "preview_url": best.get('preview_url'), 
