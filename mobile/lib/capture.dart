@@ -669,7 +669,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Copy a Reel or YouTube link, then tap Paste from clipboard here. Android share-sheet capture lands in the next build.',
+                    'Copy a Reel or YouTube link and paste it here, or share one straight from Instagram or YouTube into Stash.',
                     style: StashType.small.copyWith(color: c.muted),
                   ),
                 ),
