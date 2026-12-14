@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/android-native.yml'
-      - 'mobile-app.tgz.b64'
+      - 'mobile/**'
   workflow_dispatch:
 
 permissions:
@@ -18,12 +18,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
-      - name: Unpack the app source
-        run: |
-          base64 -d mobile-app.tgz.b64 > mobile-app.tgz
-          tar xzf mobile-app.tgz
-          test -f mobile/pubspec.yaml
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -75,27 +69,16 @@ jobs:
       - name: Publish the release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-native-v2
+          tag_name: android-native-v3
           name: Stash Android (native Flutter build)
           body: |
             A real Flutter app: its own screens, no webview, no PWA inside a shell.
             iOS chrome (Cupertino), Stash colour, Plus Jakarta Sans.
             Share sheet intake, duplicate guard, undo on save.
+            A picker when the recogniser finds more than one plausible track.
+            Home screen widget with the last three stashes.
             Signed with the project keystore, so it installs over the previous APK.
           files: mobile/build/app/outputs/flutter-apk/stash-android.apk
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Keep the source in the repo
-        if: github.ref == 'refs/heads/main'
-        run: |
-          git config user.name "Stash build"
-          git config user.email "actions@users.noreply.github.com"
-          git add -A mobile
-          if git diff --cached --quiet; then
-            echo "source already in the repo"
-          else
-            git commit -m "Sync the Flutter source tree [skip ci]"
-            git push
-          fi
