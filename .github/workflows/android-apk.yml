@@ -2,13 +2,13 @@ name: Build Stash Android APK
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
     paths:
-      - '.github/workflows/android-apk.yml'
+      - .github/workflows/android-apk.yml
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -22,12 +22,12 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: "20"
           cache: npm
 
       - name: Install web dependencies and build
@@ -41,17 +41,17 @@ jobs:
       - name: Initialize Capacitor and configure live Stash site
         run: |
           npx cap init Stash app.vercel.stashyourmusic.twa --web-dir dist
-          cat > capacitor.config.ts <<'EOF'
-          import type { CapacitorConfig } from '@capacitor/cli';
+          cat > capacitor.config.ts <<"EOF"
+          import type { CapacitorConfig } from "@capacitor/cli";
           const config: CapacitorConfig = {
-            appId: 'app.vercel.stashyourmusic.twa',
-            appName: 'Stash',
-            webDir: 'dist',
+            appId: "app.vercel.stashyourmusic.twa",
+            appName: "Stash",
+            webDir: "dist",
             server: {
-              url: 'https://stashyourmusic.vercel.app',
+              url: "https://stashyourmusic.vercel.app",
               cleartext: false,
-              androidScheme: 'https',
-              allowNavigation: ['stashyourmusic.vercel.app'],
+              androidScheme: "https",
+              allowNavigation: ["stashyourmusic.vercel.app"],
             },
           };
           export default config;
@@ -70,10 +70,15 @@ jobs:
           jarsigner -verify -verbose -certs "$APK"
           ls -lh "$APK"
 
-      - name: Upload debug APK artifact
-        uses: actions/upload-artifact@v4
+      - name: Rename APK for release download
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/stash-debug.apk
+
+      - name: Publish public debug APK release
+        uses: softprops/action-gh-release@v2
         with:
-          name: stash-android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+          tag_name: android-debug-v1
+          name: Stash Android debug build
+          files: android/app/build/outputs/apk/debug/stash-debug.apk
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
