@@ -66,4 +66,25 @@ void main() {
     expect(find.text('Capture'), findsOneWidget);
     expect(find.text('Stash to Spotify'), findsOneWidget);
   });
+
+  test('recognized track keeps its runner-up matches', () {
+    final track = RecognizedTrack.fromJson({
+      'track': 'Kesariya',
+      'artist': 'Arijit Singh',
+      'spotify_uri': 'spotify:track:abc123',
+      'spotify_url': 'https://open.spotify.com/track/abc123',
+      'alternatives': [
+        {
+          'track': 'Kesariya (From "Brahmastra")',
+          'artist': 'Pritam',
+          'spotify_uri': 'spotify:track:def456',
+          'spotify_url': 'https://open.spotify.com/track/def456',
+        },
+        {'track': 'Broken row', 'spotify_uri': ''},
+      ],
+    });
+    expect(track.trackId, 'abc123');
+    expect(track.alternatives, hasLength(1));
+    expect(track.alternatives.single.trackId, 'def456');
+  });
 }

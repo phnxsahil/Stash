@@ -10,6 +10,7 @@ class RecognizedTrack {
     this.albumArt,
     this.previewUrl,
     this.confidence = 0.99,
+    this.alternatives = const [],
   });
 
   final String title;
@@ -19,6 +20,10 @@ class RecognizedTrack {
   final String? albumArt;
   final String? previewUrl;
   final double confidence;
+
+  /// Runner-up matches from the same recognition, best first. Empty when the
+  /// backend only had one plausible answer.
+  final List<RecognizedTrack> alternatives;
 
   /// Spotify track ids are the last segment of `spotify:track:<id>`.
   String get trackId => spotifyUri.split(':').last;
@@ -33,6 +38,11 @@ class RecognizedTrack {
       albumArt: json['album_art'] as String?,
       previewUrl: json['preview_url'] as String?,
       confidence: (json['confidence'] as num?)?.toDouble() ?? 0.99,
+      alternatives: (json['alternatives'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(RecognizedTrack.fromJson)
+          .where((track) => track.spotifyUri.isNotEmpty)
+          .toList(growable: false),
     );
   }
 }

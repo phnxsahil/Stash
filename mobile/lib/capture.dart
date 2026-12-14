@@ -107,6 +107,16 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
     if (!mounted) return;
 
+    // Multi-match: when the recogniser offered more than one plausible track,
+    // let the person pick before anything gets saved.
+    if (track.alternatives.isNotEmpty) {
+      navigator.pop();
+      setState(() => _busy = false);
+      final picked = await _showPickerSheet(track);
+      if (picked == null) return;
+      track = picked;
+    }
+
     if (!app.connected) {
       navigator.pop();
       setState(() => _busy = false);
@@ -214,6 +224,80 @@ class _CaptureScreenState extends State<CaptureScreen> {
       );
     });
     return result ?? false;
+  }
+
+  /// Shown when the recogniser returned more than one plausible track.
+  /// Returns the chosen track, or null if the person backed out.
+  Future<RecognizedTrack?> _showPickerSheet(RecognizedTrack best) {
+    final options = <RecognizedTrack>[best, ...best.alternatives];
+    return showStashSheet<RecognizedTrack>(context, (sheetContext) {
+      final c = sheetContext.stash;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Which one is it?',
+                style: StashType.sheetTitle.copyWith(color: c.text)),
+            const SizedBox(height: 4),
+            Text('${options.length} possible matches. Pick the right track.',
+                style: StashType.caption.copyWith(color: c.muted)),
+            const SizedBox(height: 14),
+            for (var i = 0; i < options.length; i++) ...[
+              if (i > 0) const SizedBox(height: 10),
+              CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: () => Navigator.of(sheetContext).pop(options[i]),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: i == 0 ? c.container : c.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                        color: i == 0 ? c.primary.withOpacity(0.5) : c.hairline),
+                  ),
+                  child: Row(
+                    children: [
+                      TrackArt(url: options[i].albumArt, size: 52, radius: 10),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(options[i].title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: StashType.body.copyWith(color: c.text)),
+                            const SizedBox(height: 2),
+                            Text(options[i].artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style:
+                                    StashType.caption.copyWith(color: c.muted)),
+                          ],
+                        ),
+                      ),
+                      if (i == 0)
+                        Text('BEST',
+                            style: StashType.label
+                                .copyWith(color: c.primary, fontSize: 10)),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () => Navigator.of(sheetContext).pop(),
+              child: Text('None of these',
+                  style: StashType.caption.copyWith(color: c.muted)),
+            ),
+          ],
+        ),
+      );
+    });
   }
 
   Future<void> _showMatchSheet(RecognizedTrack track, {required String source}) async {
