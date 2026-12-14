@@ -1,0 +1,38 @@
+name: stashyourmusic
+description: "Stash - save the song from any Reel or YouTube link to Spotify."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.0
+  shared_preferences: ^2.3.0
+  url_launcher: ^6.3.0
+  supabase_flutter: ^2.8.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+  fonts:
+    - family: PlusJakartaSans
+      fonts:
+        - asset: assets/PlusJakartaSans-400.ttf
+          weight: 400
+        - asset: assets/PlusJakartaSans-500.ttf
+          weight: 500
+        - asset: assets/PlusJakartaSans-600.ttf
+          weight: 600
+        - asset: assets/PlusJakartaSans-700.ttf
+          weight: 700
+        - asset: assets/PlusJakartaSans-800.ttf
+          weight: 800
