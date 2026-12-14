@@ -138,21 +138,39 @@ def patch_manifest() -> None:
     text = text.replace('android:label="stashyourmusic"', 'android:label="Stash"')
     # The share stream needs a singleTask activity.
     text = text.replace('android:launchMode="singleTop"', 'android:launchMode="singleTask"')
-    if 'android:host="auth-callback"' not in text:
-        marker = """            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
-            </intent-filter>
-"""
-        if marker in text:
-            text = text.replace(marker, marker + CALLBACK + SHARE_TARGET, 1)
+    # Insert both filters just before the activity closes, so this does not
+    # depend on the launcher filter's exact formatting.
+    if 'android:host="auth-callback"' not in text or 'android.intent.action.SEND' not in text:
+        extra = ''
+        if 'android:host="auth-callback"' not in text:
+            extra += CALLBACK
+        if 'android.intent.action.SEND' not in text:
+            extra += SHARE_TARGET
+        if '        </activity>' in text:
+            text = text.replace('        </activity>', extra + '        </activity>', 1)
         else:
-            raise SystemExit("launcher intent filter not found in AndroidManifest.xml")
+            raise SystemExit("could not find the activity close tag in AndroidManifest.xml")
     if text != original:
         path.write_text(text)
         print("patched AndroidManifest.xml")
     else:
         print("AndroidManifest.xml already patched")
+
+
+def verify_manifest() -> None:
+    """Fail the build instead of shipping a manifest without the share target."""
+    path = ANDROID / "app/src/main/AndroidManifest.xml"
+    text = path.read_text()
+    missing = []
+    if "android.intent.action.SEND" not in text:
+        missing.append("ACTION_SEND filter")
+    if 'android:launchMode="singleTask"' not in text:
+        missing.append("singleTask launch mode")
+    if 'android:host="auth-callback"' not in text:
+        missing.append("stash:// sign-in callback")
+    if missing:
+        raise SystemExit("manifest is missing: " + ", ".join(missing))
+    print("manifest verified: share target, singleTask, sign-in callback")
 
 
 def patch_gradle() -> None:
@@ -191,6 +209,7 @@ def main() -> int:
         return 1
     patch_manifest()
     patch_gradle()
+    verify_manifest()
     copy_assets()
     write_main_activity()
     remove_stock_test()
