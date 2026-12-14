@@ -1,0 +1,10 @@
+# Dependencies for the backend test suite (pytest).
+# The suite stubs yt_dlp and shazamio, so the heavy download/recognition
+# packages are not installed in CI: only what api/ imports at module load.
+fastapi
+pydantic>=2,<3
+requests
+python-dotenv
+spotipy>=2.26.0
+pytest
+httpx

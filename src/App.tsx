@@ -397,7 +397,11 @@ export default function App() {
       if (song?.spotify_url) {
         const trackId = song.spotify_url.split('/').pop()?.split('?')[0];
         if (trackId) {
-          await api.removeFromSpotify(trackId, state.defaultPlaylistId);
+          // Remove it from the playlist it was saved to, not from today's
+          // default: if the default changed since the save, deleting against
+          // the default hit the wrong playlist. Rows saved before the playlist
+          // was recorded carry no id, and Liked Songs is all we can name.
+          await api.removeFromSpotify(trackId, song.playlist_id || undefined);
         }
       }
 

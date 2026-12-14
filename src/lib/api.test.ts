@@ -92,6 +92,19 @@ describe('Backend error messages reach the user', () => {
 
         await expect(api.stashUrl('https://www.instagram.com/reel/abc')).rejects.toThrow(detail);
     });
+
+    it('shows the backend 5xx detail instead of "Backend Error: 503"', async () => {
+        const detail = 'Backend Error: Spotify API credentials are not configured on the server. Please check environment variables.';
+        fetchMock.mockResolvedValue(backendResponse(503, { detail }));
+
+        await expect(api.stashUrl('https://www.instagram.com/reel/abc')).rejects.toThrow(detail);
+    });
+
+    it('keeps the waking-up text when a 502 arrives with no backend detail', async () => {
+        fetchMock.mockResolvedValue(backendResponse(502, {}));
+
+        await expect(api.stashUrl('https://www.instagram.com/reel/abc')).rejects.toThrow(/waking up/);
+    });
 });
 
 describe('Spotify writes', () => {
@@ -142,5 +155,42 @@ describe('Spotify writes', () => {
         expect(result.playlistName).toBe('Focus Flow');
         const [, init] = fetchMock.mock.calls[0];
         expect(JSON.parse(init.body).playlist_id).toBe('37i9dQZF1DXcBWIGoYBM5M');
+    });
+
+    it('records the playlist the backend actually saved into', async () => {
+        const insertSpy = vi.fn().mockReturnThis();
+        vi.mocked(supabase.from).mockReturnValueOnce({
+            insert: insertSpy,
+            select: vi.fn().mockReturnThis(),
+            single: vi.fn().mockResolvedValue({
+                data: { id: 'row-1', playlist_id: 'stash-pop-playlist' },
+                error: null,
+            }),
+        } as any);
+
+        // Smart sort resolves the real destination on the backend, so the row
+        // has to carry the id the backend reports, not the "smart_sort" token.
+        fetchMock.mockResolvedValue(backendResponse(200, {
+            success: true,
+            playlist_id: 'stash-pop-playlist',
+            playlist_name: 'Stash: Pop',
+            genre: 'Pop',
+        }));
+
+        const result = await api.addTrack(
+            {
+                id: '4uLU6hMCjMI75M1A2tKUQC',
+                song: 'Never Gonna Give You Up',
+                artist: 'Rick Astley',
+                album_art_url: '',
+                spotify_url: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC',
+            } as any,
+            'Instagram',
+            'smart_sort',
+        );
+
+        expect(insertSpy).toHaveBeenCalledTimes(1);
+        expect(insertSpy.mock.calls[0][0].playlist_id).toBe('stash-pop-playlist');
+        expect(result.song.playlist_id).toBe('stash-pop-playlist');
     });
 });
