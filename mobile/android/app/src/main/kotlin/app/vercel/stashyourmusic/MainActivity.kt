@@ -26,6 +26,18 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // The home screen widget reads the same history the app writes, so the
+        // app only has to say "the list changed".
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stash/widget")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "refreshWidget" -> {
+                        StashWidgetProvider.refresh(this)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

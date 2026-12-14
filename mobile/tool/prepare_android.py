@@ -93,6 +93,18 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // The home screen widget reads the same history the app writes, so the
+        // app only has to say "the list changed".
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stash/widget")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "refreshWidget" -> {
+                        StashWidgetProvider.refresh(this)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,6 +128,283 @@ class MainActivity : FlutterActivity() {
     }
 }
 """
+
+
+
+WIDGET_RECEIVER = """        <receiver
+            android:name=".StashWidgetProvider"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/stash_widget_info"/>
+        </receiver>
+"""
+
+WIDGET_PROVIDER = """package app.vercel.stashyourmusic
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.view.View
+import android.widget.RemoteViews
+import org.json.JSONArray
+
+/**
+ * Home screen widget: the last three tracks he stashed. The list lives in the
+ * Flutter shared preferences file, so the widget reads it directly and the app
+ * just asks for a refresh after every save.
+ */
+class StashWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        val views = buildViews(context)
+        for (id in ids) manager.updateAppWidget(id, views)
+    }
+
+    companion object {
+        private const val PREFS = "FlutterSharedPreferences"
+        private const val KEY = "flutter.stash.history.v1"
+
+        fun refresh(context: Context) {
+            val manager = AppWidgetManager.getInstance(context) ?: return
+            val ids = manager.getAppWidgetIds(ComponentName(context, StashWidgetProvider::class.java))
+            if (ids.isEmpty()) return
+            val views = buildViews(context)
+            for (id in ids) manager.updateAppWidget(id, views)
+        }
+
+        private fun buildViews(context: Context): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.stash_widget)
+            val rows = intArrayOf(R.id.widget_row_1, R.id.widget_row_2, R.id.widget_row_3)
+            val titles = intArrayOf(R.id.widget_title_1, R.id.widget_title_2, R.id.widget_title_3)
+            val artists = intArrayOf(R.id.widget_artist_1, R.id.widget_artist_2, R.id.widget_artist_3)
+
+            val entries = readHistory(context)
+            views.setViewVisibility(
+                R.id.widget_empty,
+                if (entries.isEmpty()) View.VISIBLE else View.GONE,
+            )
+            for (i in rows.indices) {
+                val entry = entries.getOrNull(i)
+                if (entry == null) {
+                    views.setViewVisibility(rows[i], View.GONE)
+                } else {
+                    views.setViewVisibility(rows[i], View.VISIBLE)
+                    views.setTextViewText(titles[i], entry.first)
+                    views.setTextViewText(artists[i], entry.second)
+                }
+            }
+
+            val open = Intent(context, MainActivity::class.java)
+            val pending = PendingIntent.getActivity(
+                context,
+                0,
+                open,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, pending)
+            return views
+        }
+
+        private fun readHistory(context: Context): List<Pair<String, String>> {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY, null) ?: return emptyList()
+            return try {
+                val array = JSONArray(raw)
+                val out = ArrayList<Pair<String, String>>()
+                var i = 0
+                while (i < array.length() && out.size < 3) {
+                    val obj = array.optJSONObject(i)
+                    val title = obj?.optString("title").orEmpty()
+                    if (title.isNotBlank()) {
+                        out.add(title to obj?.optString("artist").orEmpty())
+                    }
+                    i++
+                }
+                out
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+    }
+}
+"""
+
+WIDGET_LAYOUT = """<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/stash_widget_bg"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:letterSpacing="0.12"
+        android:text="@string/stash_widget_title"
+        android:textColor="#53E076"
+        android:textSize="10sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_empty"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="@string/stash_widget_empty"
+        android:textColor="#8A8A8A"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/widget_row_1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_title_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#F5F5F5"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_artist_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#9A9A9A"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_title_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#F5F5F5"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_artist_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#9A9A9A"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_title_3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#F5F5F5"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_artist_3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#9A9A9A"
+            android:textSize="11sp" />
+    </LinearLayout>
+</LinearLayout>
+"""
+
+WIDGET_INFO = """<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/stash_widget_description"
+    android:initialLayout="@layout/stash_widget"
+    android:minWidth="250dp"
+    android:minHeight="110dp"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />
+"""
+
+WIDGET_BG = """<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#131313" />
+    <corners android:radius="20dp" />
+    <stroke android:width="1dp" android:color="#262626" />
+</shape>
+"""
+
+WIDGET_STRINGS = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stash_widget_title">RECENTLY STASHED</string>
+    <string name="stash_widget_empty">Nothing stashed yet. Share a link into Stash.</string>
+    <string name="stash_widget_description">Your last three stashed tracks</string>
+</resources>
+"""
+
+
+def write_widget() -> None:
+    """Home screen widget: provider, layout, info, background and strings."""
+    java = ANDROID / "app/src/main/kotlin/app/vercel/stashyourmusic/StashWidgetProvider.kt"
+    java.write_text(WIDGET_PROVIDER)
+    layout = ANDROID / "app/src/main/res/layout/stash_widget.xml"
+    layout.parent.mkdir(parents=True, exist_ok=True)
+    layout.write_text(WIDGET_LAYOUT)
+    info = ANDROID / "app/src/main/res/xml/stash_widget_info.xml"
+    info.parent.mkdir(parents=True, exist_ok=True)
+    info.write_text(WIDGET_INFO)
+    bg = ANDROID / "app/src/main/res/drawable/stash_widget_bg.xml"
+    bg.parent.mkdir(parents=True, exist_ok=True)
+    bg.write_text(WIDGET_BG)
+    strings = ANDROID / "app/src/main/res/values/strings.xml"
+    strings.parent.mkdir(parents=True, exist_ok=True)
+    strings.write_text(WIDGET_STRINGS)
+    print("wrote the home screen widget")
+
+
+def patch_manifest_receiver() -> None:
+    path = ANDROID / "app/src/main/AndroidManifest.xml"
+    text = path.read_text()
+    if "StashWidgetProvider" in text:
+        return
+    if "    </application>" in text:
+        text = text.replace("    </application>", WIDGET_RECEIVER + "    </application>", 1)
+    else:
+        raise SystemExit("could not find the application close tag in AndroidManifest.xml")
+    path.write_text(text)
+    print("registered the widget in AndroidManifest.xml")
 
 
 def write_main_activity() -> None:
@@ -168,6 +457,8 @@ def verify_manifest() -> None:
         missing.append("singleTask launch mode")
     if 'android:host="auth-callback"' not in text:
         missing.append("stash:// sign-in callback")
+    if "StashWidgetProvider" not in text:
+        missing.append("home screen widget receiver")
     if missing:
         raise SystemExit("manifest is missing: " + ", ".join(missing))
     print("manifest verified: share target, singleTask, sign-in callback")
@@ -209,9 +500,11 @@ def main() -> int:
         return 1
     patch_manifest()
     patch_gradle()
-    verify_manifest()
     copy_assets()
     write_main_activity()
+    write_widget()
+    patch_manifest_receiver()
+    verify_manifest()
     remove_stock_test()
     return 0
 

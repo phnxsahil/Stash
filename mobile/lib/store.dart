@@ -37,6 +37,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// A link handed over by the Android share sheet, waiting for the Capture screen.
   String? pendingSharedLink;
   static const MethodChannel _shareChannel = MethodChannel('stash/share');
+  static const MethodChannel _widgetChannel = MethodChannel('stash/widget');
 
   SharedPreferences? _prefs;
   StreamSubscription<AuthState>? _authSub;
@@ -314,6 +315,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _persistHistory() async {
     notifyListeners();
     await _prefs?.setString(_kHistory, jsonEncode(history.map((e) => e.toJson()).toList()));
+    await _refreshWidget();
+  }
+
+  /// The home screen widget shows the last three stashes, so it needs a nudge
+  /// whenever the list changes. Android only; other platforms have no widget.
+  Future<void> _refreshWidget() async {
+    try {
+      await _widgetChannel.invokeMethod<void>('refreshWidget');
+    } catch (_) {
+      // No widget host (or not Android): nothing to refresh.
+    }
   }
 
   Future<void> _persistSpotify() async {

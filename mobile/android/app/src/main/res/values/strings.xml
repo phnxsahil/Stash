@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stash_widget_title">RECENTLY STASHED</string>
+    <string name="stash_widget_empty">Nothing stashed yet. Share a link into Stash.</string>
+    <string name="stash_widget_description">Your last three stashed tracks</string>
+</resources>
