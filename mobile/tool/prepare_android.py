@@ -407,6 +407,55 @@ def patch_manifest_receiver() -> None:
     print("registered the widget in AndroidManifest.xml")
 
 
+
+def patch_pubspec() -> None:
+    """Guarantee the Cupertino icon font ships.
+
+    flutter create owns pubspec.yaml, and a package font is only bundled when the
+    app declares it, so both halves are written here: the dependency and an
+    explicit font family pointing at the package asset.
+    """
+    path = ROOT / "pubspec.yaml"
+    text = path.read_text()
+    original = text
+
+    if "cupertino_icons:" not in text:
+        text = text.replace(
+            "dependencies:\n  flutter:\n    sdk: flutter\n",
+            "dependencies:\n  flutter:\n    sdk: flutter\n  cupertino_icons: ^1.0.8\n",
+            1,
+        )
+
+    if "family: CupertinoIcons" not in text:
+        anchor = "  fonts:\n"
+        if anchor not in text:
+            raise SystemExit("pubspec.yaml has no fonts section to extend")
+        text = text.replace(
+            anchor,
+            anchor
+            + "    - family: CupertinoIcons\n"
+            + "      fonts:\n"
+            + "        - asset: packages/cupertino_icons/assets/CupertinoIcons.ttf\n",
+            1,
+        )
+
+    if text != original:
+        path.write_text(text)
+        print("patched pubspec.yaml for the icon font")
+
+
+def verify_pubspec() -> None:
+    text = (ROOT / "pubspec.yaml").read_text()
+    missing = []
+    if "cupertino_icons:" not in text:
+        missing.append("cupertino_icons dependency")
+    if "family: CupertinoIcons" not in text:
+        missing.append("CupertinoIcons font family")
+    if missing:
+        raise SystemExit("pubspec.yaml is missing: " + ", ".join(missing))
+    print("pubspec verified: icon font declared")
+
+
 def write_main_activity() -> None:
     path = ANDROID / "app/src/main/kotlin/app/vercel/stashyourmusic/MainActivity.kt"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -500,6 +549,8 @@ def main() -> int:
         return 1
     patch_manifest()
     patch_gradle()
+    patch_pubspec()
+    verify_pubspec()
     copy_assets()
     write_main_activity()
     write_widget()
