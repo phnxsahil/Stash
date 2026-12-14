@@ -426,19 +426,6 @@ def patch_pubspec() -> None:
             1,
         )
 
-    if "family: CupertinoIcons" not in text:
-        anchor = "  fonts:\n"
-        if anchor not in text:
-            raise SystemExit("pubspec.yaml has no fonts section to extend")
-        text = text.replace(
-            anchor,
-            anchor
-            + "    - family: CupertinoIcons\n"
-            + "      fonts:\n"
-            + "        - asset: packages/cupertino_icons/assets/CupertinoIcons.ttf\n",
-            1,
-        )
-
     if text != original:
         path.write_text(text)
         print("patched pubspec.yaml for the icon font")
@@ -449,8 +436,6 @@ def verify_pubspec() -> None:
     missing = []
     if "cupertino_icons:" not in text:
         missing.append("cupertino_icons dependency")
-    if "family: CupertinoIcons" not in text:
-        missing.append("CupertinoIcons font family")
     if missing:
         raise SystemExit("pubspec.yaml is missing: " + ", ".join(missing))
     print("pubspec verified: icon font declared")
