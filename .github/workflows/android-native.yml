@@ -58,19 +58,6 @@ jobs:
         working-directory: mobile
         run: flutter test
 
-      - name: Keep the source in the repo
-        if: github.ref == 'refs/heads/main'
-        run: |
-          git config user.name "Stash build"
-          git config user.email "actions@users.noreply.github.com"
-          git add -A mobile
-          if git diff --cached --quiet; then
-            echo "source already in the repo"
-          else
-            git commit -m "Add the Flutter source tree [skip ci]"
-            git push
-          fi
-
       - name: Build the APK
         working-directory: mobile
         run: flutter build apk --release
