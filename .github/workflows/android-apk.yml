@@ -38,8 +38,9 @@ jobs:
       - name: Install Capacitor
         run: npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
 
-      - name: Configure live Stash site
+      - name: Initialize Capacitor and configure live Stash site
         run: |
+          npx cap init Stash app.vercel.stashyourmusic.twa --web-dir dist
           cat > capacitor.config.ts <<'EOF'
           import type { CapacitorConfig } from '@capacitor/cli';
           const config: CapacitorConfig = {
