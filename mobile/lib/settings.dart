@@ -13,7 +13,9 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.stash;
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+      // The navigation bar floats over the body, so the title needs room to
+      // clear it instead of scrolling under the header.
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -166,7 +168,7 @@ class SettingsScreen extends StatelessWidget {
           StashCard(
             child: Column(
               children: [
-                _row(context, CupertinoIcons.share, 'Share sheet', 'Next build: send a Reel straight from Instagram'),
+                _row(context, CupertinoIcons.share, 'Share sheet', 'Share a Reel straight from Instagram into Stash'),
                 _row(context, CupertinoIcons.question_circle, 'Help', 'How recognition works'),
                 _row(context, CupertinoIcons.info_circle, 'About Stash', 'Version 1.0.0 · Flutter'),
                 _row(
