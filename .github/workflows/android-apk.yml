@@ -1,0 +1,98 @@
+name: Build Stash Android APK
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/android-apk.yml'
+      - 'public/manifest.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build tools
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Install Bubblewrap CLI
+        run: npm install --global @bubblewrap/cli
+
+      - name: Configure Bubblewrap SDK paths
+        run: |
+          mkdir -p "$HOME/.bubblewrap"
+          printf '{"jdkPath":"%s","androidSdkPath":"%s"}\n' "$JAVA_HOME" "$ANDROID_HOME" > "$HOME/.bubblewrap/config.json"
+
+      - name: Initialize TWA project and generate debug key
+        run: |
+          mkdir -p android-twa/project
+          cd android-twa/project
+          keytool -genkeypair -v \
+            -keystore android-keystore \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname 'CN=Android Debug,O=Android,C=US'
+          printf '%s\n' \
+            'stashyourmusic.vercel.app' \
+            '/?source=pwa' \
+            'Stash' \
+            'Stash' \
+            'app.vercel.stashyourmusic.twa' \
+            '1' \
+            'standalone' \
+            'portrait' \
+            '#131313' \
+            '#131313' \
+            'https://stashyourmusic.vercel.app/icons/icon-512.png' \
+            'https://stashyourmusic.vercel.app/icons/icon-512.png' \
+            '' \
+            '' \
+            '' \
+            'android-keystore' \
+            'androiddebugkey' \
+            | bubblewrap init --manifest https://stashyourmusic.vercel.app/manifest.json --directory .
+
+      - name: Build APK
+        working-directory: android-twa/project
+        env:
+          BUBBLEWRAP_KEYSTORE_PASSWORD: android
+          BUBBLEWRAP_KEY_PASSWORD: android
+        run: bubblewrap build --skipPwaValidation --signingKeyPath android-keystore --signingKeyAlias androiddebugkey
+
+      - name: Verify APK and print signing fingerprint
+        working-directory: android-twa/project
+        run: |
+          test -s app-release-signed.apk
+          apksigner verify --verbose app-release-signed.apk
+          keytool -list -v -keystore android-keystore -storepass android -alias androiddebugkey | grep -E 'SHA256:|Owner:|Valid from'
+          ls -lh app-release-signed.apk
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stash-android-debug-apk
+          path: android-twa/project/app-release-signed.apk
+          if-no-files-found: error
+          retention-days: 14
