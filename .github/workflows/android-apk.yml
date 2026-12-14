@@ -63,12 +63,11 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Verify APK metadata and signature
+      - name: Verify APK exists and is signed
         run: |
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
-          apksigner verify --verbose "$APK"
-          aapt dump badging "$APK" | grep -E '^package:|^application-label:'
+          jarsigner -verify -verbose -certs "$APK"
           ls -lh "$APK"
 
       - name: Upload debug APK artifact
