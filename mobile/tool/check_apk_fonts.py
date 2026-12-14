@@ -70,17 +70,21 @@ def main(argv: list[str]) -> int:
             )
             continue
         # The manifest entry is enough for Flutter, but prove the file is there.
+        # A dependency's font lives under packages/<package>/assets/, so match
+        # on the file name rather than on a fixed directory.
+        wanted = family.split("Icons")[0].lower()
         font_file = next(
             (
                 n
                 for n in names
-                if n.startswith("assets/flutter_assets/fonts/")
-                and family.split("Icons")[0].lower() in n.lower()
+                if n.lower().endswith((".ttf", ".otf")) and wanted in n.lower()
             ),
             None,
         )
-        if font_file is None and family == "CupertinoIcons":
-            problems.append(f"{family} is in FontManifest.json but no font file is in the APK")
+        if font_file is None:
+            problems.append(
+                f"{family} is in FontManifest.json but no {family} font file is in the APK"
+            )
 
     if problems:
         for problem in problems:
