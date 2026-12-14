@@ -53,25 +53,25 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
             -dname 'CN=Android Debug,O=Android,C=US'
-          printf '%s\n' \
-            'stashyourmusic.vercel.app' \
-            '/?source=pwa' \
-            'Stash' \
-            'Stash' \
-            'app.vercel.stashyourmusic.twa' \
-            '1' \
-            'standalone' \
-            'portrait' \
-            '#131313' \
-            '#131313' \
-            'https://stashyourmusic.vercel.app/icons/icon-512.png' \
-            'https://stashyourmusic.vercel.app/icons/icon-512.png' \
-            '' \
-            '' \
-            '' \
-            'android-keystore' \
-            'androiddebugkey' \
-            | bubblewrap init --manifest https://stashyourmusic.vercel.app/manifest.json --directory .
+          script -q -e -c 'bubblewrap init --manifest https://stashyourmusic.vercel.app/manifest.json --directory .' /dev/null <<'ANSWERS'
+stashyourmusic.vercel.app
+/?source=pwa
+Stash
+Stash
+app.vercel.stashyourmusic.twa
+1
+standalone
+portrait
+#131313
+#131313
+https://stashyourmusic.vercel.app/icons/icon-512.png
+https://stashyourmusic.vercel.app/icons/icon-512.png
+
+
+
+android-keystore
+androiddebugkey
+ANSWERS
 
       - name: Build APK
         working-directory: android-twa/project
