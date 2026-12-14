@@ -54,7 +54,10 @@ jobs:
 
       - name: Build the APK
         working-directory: mobile
-        run: flutter build apk --release
+        # Icon tree-shaking has been dropping the Cupertino font family from
+        # the bundle, which is what turned every icon into an empty box on the
+        # phone. Keep the whole font: it costs about 200 KB.
+        run: flutter build apk --release --no-tree-shake-icons
 
       - name: Check the APK exists and is signed
         run: |
