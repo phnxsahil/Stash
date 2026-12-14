@@ -56,6 +56,14 @@ class WelcomeScreen extends StatelessWidget {
                   onPressed: () => app.completeWelcome(),
                 ),
               ),
+              if (app.connectionError != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  app.connectionError!,
+                  textAlign: TextAlign.center,
+                  style: StashType.small.copyWith(color: c.error),
+                ),
+              ],
               const SizedBox(height: 6),
               Text(
                 'Spotify opens in your browser, then comes straight back here. You can also skip and connect later in Settings.',
