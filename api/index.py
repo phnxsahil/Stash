@@ -533,6 +533,28 @@ def _download_with_options(url: str, use_cookies: bool = False, start: float = 0
         _remember_download_error(url, str(e))
         return None
 
+def _spotify_alternatives(candidates: list, best: dict, limit: int = 4) -> list:
+    """The runner-up Spotify tracks, in the same shape as the main result."""
+    out = []
+    seen = {best.get('uri')}
+    for item in candidates:
+        if len(out) >= limit:
+            break
+        uri = item.get('uri')
+        if not uri or uri in seen:
+            continue
+        seen.add(uri)
+        images = (item.get('album') or {}).get('images') or []
+        out.append({
+            "track": item.get('name'),
+            "artist": (item.get('artists') or [{}])[0].get('name'),
+            "album_art": images[0]['url'] if images else None,
+            "spotify_uri": uri,
+            "spotify_url": (item.get('external_urls') or {}).get('spotify'),
+        })
+    return out
+
+
 def search_spotify_strict(track: str, artist: str) -> dict:
     """Search Spotify for a track, prioritizing exact artist matches and sorting by popularity."""
     # Check cache first
@@ -591,6 +613,10 @@ def search_spotify_strict(track: str, artist: str) -> dict:
         "preview_url": best.get('preview_url'), 
         "confidence": 0.99
     }
+    # ADDITIVE: the other plausible tracks for this audio, best first, so a
+    # client can let the person pick when the top match is the wrong one.
+    # Every field the web app already reads above is untouched.
+    result["alternatives"] = _spotify_alternatives(candidates, best)
 
     # Cache the result
     _set_cached_spotify(track, artist, result)
