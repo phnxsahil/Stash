@@ -63,13 +63,16 @@ jobs:
           ls -lh "$APK"
           keytool -printcert -jarfile "$APK" | head -5
 
+      - name: Check the icon fonts are inside the APK
+        run: python3 mobile/tool/check_apk_fonts.py mobile/build/app/outputs/flutter-apk/app-release.apk
+
       - name: Name the download
         run: cp mobile/build/app/outputs/flutter-apk/app-release.apk mobile/build/app/outputs/flutter-apk/stash-android.apk
 
       - name: Publish the release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-native-v3
+          tag_name: android-native-v4
           name: Stash Android (native Flutter build)
           body: |
             A real Flutter app: its own screens, no webview, no PWA inside a shell.
@@ -77,6 +80,7 @@ jobs:
             Share sheet intake, duplicate guard, undo on save.
             A picker when the recogniser finds more than one plausible track.
             Home screen widget with the last three stashes.
+            Icon fonts are checked inside the built APK before publishing.
             Signed with the project keystore, so it installs over the previous APK.
           files: mobile/build/app/outputs/flutter-apk/stash-android.apk
           fail_on_unmatched_files: true
