@@ -63,6 +63,16 @@ jobs:
           ls -lh "$APK"
           keytool -printcert -jarfile "$APK" | head -5
 
+      - name: Diagnose the icon fonts
+        if: always()
+        run: |
+          APK=mobile/build/app/outputs/flutter-apk/app-release.apk
+          echo "--- pubspec ---"; grep -n cupertino mobile/pubspec.yaml || true
+          echo "--- lock ---"; grep -n -A2 'cupertino_icons' mobile/pubspec.lock || true
+          echo "--- package config ---"; grep -o 'cupertino_icons[^"]*' mobile/.dart_tool/package_config.json | head -3 || true
+          echo "--- fonts in apk ---"; unzip -l "$APK" | grep -iE 'ttf|otf' || true
+          echo "--- font manifest ---"; unzip -p "$APK" assets/flutter_assets/FontManifest.json || true
+
       - name: Check the icon fonts are inside the APK
         run: python3 mobile/tool/check_apk_fonts.py mobile/build/app/outputs/flutter-apk/app-release.apk
 
