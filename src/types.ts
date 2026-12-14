@@ -7,6 +7,8 @@ export interface Song {
     preview_url?: string;
     spotify_url?: string;
     genre?: string;
+    /** Spotify playlist this song was saved to: '1' is Liked Songs. */
+    playlist_id?: string | null;
     created_at?: string;
 }
 

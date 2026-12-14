@@ -253,15 +253,21 @@ export const api = {
       onStatusUpdate?.('Identifying Song...');
 
       if (!response.ok) {
+        // The backend's own explanation wins for every status. A 503 that says
+        // the server is missing Spotify credentials is the real reason, and it
+        // used to arrive as "Backend Error: 503" or as "backend is waking up".
+        const backendDetail = await readErrorDetail(response);
+        if (backendDetail) {
+          throw new Error(backendDetail);
+        }
         if (isWakeUpStatus(response.status) || (isHuggingFaceBackend(response.url) && response.status === 429)) {
           throw new Error('The recognition backend is waking up right now. Give it a few seconds, then try again.');
         }
-        const backendDetail = await readErrorDetail(response);
         if (response.status === 422) {
-          throw new Error(backendDetail || "Instagram likely blocked this download or the server cookies are expired. Try a public post, refresh cookies, or use a YouTube link.");
+          throw new Error("Instagram likely blocked this download or the server cookies are expired. Try a public post, refresh cookies, or use a YouTube link.");
         }
         if (response.status === 429) {
-          throw new Error(backendDetail || 'Daily limit reached. Try again tomorrow, or upgrade to Pro for unlimited access.');
+          throw new Error('Daily limit reached. Try again tomorrow, or upgrade to Pro for unlimited access.');
         }
         throw new Error(`Backend Error: ${response.status} ${response.statusText}`);
       }
@@ -330,65 +336,11 @@ export const api = {
     return null;
   },
 
-  async saveToSpotifyLibrary(trackId: string): Promise<boolean> {
-    const token = await this.getSpotifyToken();
-    if (!token) return false;
-
-    try {
-      const response = await fetch(`https://api.spotify.com/v1/me/tracks?ids=${trackId}`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        }
-      });
-
-      if (response.ok) {
-        logger.log(`Spotify: Successfully added track ${trackId} to Liked Songs`);
-      } else {
-        const errData = await response.json().catch(() => ({}));
-        logger.error(`Spotify: Failed to add track to Library (${response.status}):`, errData);
-      }
-      return response.ok;
-    } catch (err) {
-      logger.error("Spotify API Error (Library):", err);
-      return false;
-    }
-  },
-
-  async addToSpotifyPlaylist(playlistId: string, trackId: string): Promise<boolean> {
-    const token = await this.getSpotifyToken();
-    if (!token || !playlistId || playlistId === '1') return false;
-
-    try {
-      const response = await fetch(`https://api.spotify.com/v1/playlists/${playlistId}/tracks`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          uris: [`spotify:track:${trackId}`]
-        })
-      });
-
-      if (response.ok) {
-        logger.log(`Spotify: Successfully added track ${trackId} to Playlist ${playlistId}`);
-      } else {
-        const errData = await response.json().catch(() => ({}));
-        logger.error(`Spotify: Failed to add track to Playlist (${response.status}):`, errData);
-      }
-      return response.ok;
-    } catch (err) {
-      logger.error("Spotify API Error (Playlist):", err);
-      return false;
-    }
-  },
-
   async addTrack(song: SongMatch, source: string, playlistId?: string): Promise<{ song: Song; playlistName?: string }> {
     logger.log('API: addTrack()', song);
 
     let savedPlaylistName = '';
+    let savedPlaylistId = playlistId || '1';
     let genre = 'Unknown'; // Default value
 
     // Call Backend to Save (Handles Smart Stash & Spotify).
@@ -419,6 +371,9 @@ export const api = {
     if (data.playlist_name) {
       savedPlaylistName = data.playlist_name;
     }
+    if (typeof data.playlist_id === 'string' && data.playlist_id) {
+      savedPlaylistId = data.playlist_id;
+    }
     genre = data.genre || 'Unknown'; // Extract genre from backend response
     logger.log("Backend Save Success:", data);
 
@@ -437,6 +392,11 @@ export const api = {
         preview_url: song.preview_url || null,
         spotify_url: song.spotify_url || `https://open.spotify.com/track/${song.id}`,
         genre: genre,
+        // Which Spotify playlist this row actually landed in. The backend
+        // resolves it (smart sort picks a genre playlist), so store what it
+        // reports. Removing the song later needs this: the current default
+        // playlist may have changed since the save.
+        playlist_id: savedPlaylistId,
       };
 
       logger.log("Supabase: Saving track with full payload...", { song: song.song, user_id: user.id });
