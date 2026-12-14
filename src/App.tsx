@@ -361,7 +361,9 @@ export default function App() {
   const handleSongSelection = async (song: SongMatch, sourceUrl = state.currentUrl) => {
     try {
       setState((prev) => ({ ...prev, showModal: false }));
-      const source = extractSource(sourceUrl);      const { song: newSong } = await api.addTrack(song, source);
+      const source = extractSource(sourceUrl);
+      // The destination the user picked in settings is the one that must be used.
+      const { song: newSong, playlistName } = await api.addTrack(song, source, state.defaultPlaylistId);
       setSavedCapture(previous => ({ url: sourceUrl, version: (previous?.version || 0) + 1 }));
 
       setState((prev) => ({
@@ -374,7 +376,7 @@ export default function App() {
       // Refresh mood board with new song
       setMoodBoardKey(prev => prev + 1);
 
-      toast.success(`"${song.song}" added to your library!`);
+      toast.success(playlistName ? `"${song.song}" added to ${playlistName}!` : `"${song.song}" added to your library!`);
     } catch (error) {
       logger.error('Failed to add track:', error);
       const message = error instanceof Error ? error.message : 'Failed to add song to library';
@@ -390,7 +392,8 @@ export default function App() {
       // Find the song to get its Spotify track ID
       const song = state.history.find(s => s.id === id);
 
-      // Remove from Spotify first (if we have the track info)
+      // Remove from Spotify first. If that fails, keep the row: deleting it here
+      // told the user the song was gone while it was still in their library.
       if (song?.spotify_url) {
         const trackId = song.spotify_url.split('/').pop()?.split('?')[0];
         if (trackId) {
@@ -411,7 +414,11 @@ export default function App() {
       toast.success('Song removed from Spotify and history');
     } catch (error) {
       logger.error('Failed to delete song:', error);
-      toast.error('Failed to delete song');
+      const message = error instanceof Error ? error.message : 'Failed to delete song';
+      if (message.toLowerCase().includes('spotify session')) {
+        setState((prev) => ({ ...prev, hasSpotifyToken: false }));
+      }
+      toast.error(message);
     }
   };
 
