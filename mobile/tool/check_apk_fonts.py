@@ -61,7 +61,10 @@ def main(argv: list[str]) -> int:
     problems = []
     for prefix, where in used.items():
         family = FAMILIES[prefix]
-        in_manifest = f'"family":"{family}"' in manifest.replace(" ", "")
+        # A font from a dependency is registered under a namespaced family,
+        # "packages/cupertino_icons/CupertinoIcons", so accept either form.
+        families = re.findall(r'"family"\s*:\s*"([^"]+)"', manifest)
+        in_manifest = any(f == family or f.endswith("/" + family) for f in families)
         if not in_manifest:
             problems.append(
                 f"{prefix} is used in the app but the APK does not bundle the "
