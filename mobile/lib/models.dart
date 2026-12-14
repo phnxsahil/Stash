@@ -43,6 +43,12 @@ class SaveOutcome {
   final String? genre;
 }
 
+class SaveRecord {
+  const SaveRecord({required this.outcome, required this.entry});
+  final SaveOutcome outcome;
+  final StashEntry entry;
+}
+
 class StashEntry {
   const StashEntry({
     required this.trackId,

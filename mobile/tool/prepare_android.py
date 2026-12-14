@@ -28,6 +28,14 @@ CALLBACK = """            <!-- Spotify sign-in comes back to stash://auth-callba
             </intent-filter>
 """
 
+SHARE_TARGET = """            <!-- Android share sheet: send a Reel or YouTube link to Stash -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+"""
+
 SIGNING = """    // One keystore ships with the project so every build has the same
     // signature and installs over the previous one. It signs sideload builds
     // only; it is not a Play Store upload key.
@@ -57,6 +65,66 @@ STOCK_BUILD_TYPES = """    buildTypes {
 """
 
 
+MAIN_ACTIVITY = """package app.vercel.stashyourmusic
+
+import android.content.Intent
+import android.os.Bundle
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+/**
+ * Holds a link shared into Stash from the Android share sheet and hands it to
+ * the Flutter side when it asks. The manifest already declares the
+ * ACTION_SEND text/plain filter and singleTask launch mode.
+ */
+class MainActivity : FlutterActivity() {
+    private var sharedText: String? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stash/share")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitialSharedText" -> {
+                        result.success(sharedText)
+                        sharedText = null
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureSharedText(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSharedText(intent)
+    }
+
+    private fun captureSharedText(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!text.isNullOrBlank()) {
+                sharedText = text
+            }
+        }
+    }
+}
+"""
+
+
+def write_main_activity() -> None:
+    path = ANDROID / "app/src/main/kotlin/app/vercel/stashyourmusic/MainActivity.kt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(MAIN_ACTIVITY)
+    print("wrote MainActivity.kt")
+
+
 def patch_manifest() -> None:
     path = ANDROID / "app/src/main/AndroidManifest.xml"
     text = path.read_text()
@@ -68,6 +136,8 @@ def patch_manifest() -> None:
             1,
         )
     text = text.replace('android:label="stashyourmusic"', 'android:label="Stash"')
+    # The share stream needs a singleTask activity.
+    text = text.replace('android:launchMode="singleTop"', 'android:launchMode="singleTask"')
     if 'android:host="auth-callback"' not in text:
         marker = """            <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -75,7 +145,7 @@ def patch_manifest() -> None:
             </intent-filter>
 """
         if marker in text:
-            text = text.replace(marker, marker + CALLBACK, 1)
+            text = text.replace(marker, marker + CALLBACK + SHARE_TARGET, 1)
         else:
             raise SystemExit("launcher intent filter not found in AndroidManifest.xml")
     if text != original:
@@ -122,6 +192,7 @@ def main() -> int:
     patch_manifest()
     patch_gradle()
     copy_assets()
+    write_main_activity()
     remove_stock_test()
     return 0
 

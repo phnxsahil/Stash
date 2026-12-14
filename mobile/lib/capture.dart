@@ -23,7 +23,27 @@ class _CaptureScreenState extends State<CaptureScreen> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    widget.app.addListener(_onAppChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _consumeSharedLink());
+  }
+
+  void _onAppChanged() {
+    if (widget.app.pendingSharedLink != null && !_busy) _consumeSharedLink();
+  }
+
+  Future<void> _consumeSharedLink() async {
+    final link = widget.app.takePendingSharedLink();
+    if (link == null || !mounted || _busy) return;
+    _controller.text = link;
+    setState(() {});
+    await _submit();
+  }
+
+  @override
   void dispose() {
+    widget.app.removeListener(_onAppChanged);
     _controller.dispose();
     _stage.dispose();
     super.dispose();
@@ -94,15 +114,34 @@ class _CaptureScreenState extends State<CaptureScreen> {
       return;
     }
 
+    // Duplicate guard: the same Spotify track is already in his stash.
+    final existing = app.entryFor(track.trackId);
+    if (existing != null) {
+      navigator.pop();
+      setState(() => _busy = false);
+      final saveAgain = await _showDuplicateSheet(existing);
+      if (!saveAgain) return;
+      _stage.value = 2;
+      try {
+        final record = await app.saveTrack(track, source: detectSource(url));
+        if (!mounted) return;
+        _controller.clear();
+        await _showSavedSheet(track, record);
+      } on StashApiError catch (error) {
+        if (mounted) showStashAlert(context, error.message);
+      }
+      return;
+    }
+
     if (app.autoAdd) {
       _stage.value = 2;
       try {
-        final outcome = await app.saveTrack(track, source: detectSource(url));
+        final record = await app.saveTrack(track, source: detectSource(url));
         if (!mounted) return;
         navigator.pop();
         setState(() => _busy = false);
         _controller.clear();
-        await _showSavedSheet(track, outcome);
+        await _showSavedSheet(track, record);
       } on StashApiError catch (error) {
         if (!mounted) return;
         navigator.pop();
@@ -116,6 +155,65 @@ class _CaptureScreenState extends State<CaptureScreen> {
     navigator.pop();
     setState(() => _busy = false);
     await _showMatchSheet(track, source: detectSource(url));
+  }
+
+  /// Returns true when he wants to save it again anyway.
+  Future<bool> _showDuplicateSheet(StashEntry existing) async {
+    final result = await showStashSheet<bool>(context, (sheetContext) {
+      final c = sheetContext.stash;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(18, 4, 18, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const StashBadge(text: 'Already stashed', connected: true),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                TrackArt(url: existing.albumArt, size: 60, radius: 12),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(existing.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: StashType.sheetTitle.copyWith(color: c.text, fontSize: 17)),
+                      const SizedBox(height: 3),
+                      Text('${existing.artist} · saved ${relativeTime(existing.savedAt)}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: StashType.small.copyWith(color: c.muted)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            PrimaryButton(
+              label: 'Open the one you have',
+              icon: CupertinoIcons.arrow_up_right_square,
+              onPressed: () {
+                if (existing.spotifyUrl != null) {
+                  launchUrl(Uri.parse(existing.spotifyUrl!), mode: LaunchMode.externalApplication);
+                }
+                Navigator.of(sheetContext).pop(false);
+              },
+            ),
+            const SizedBox(height: 6),
+            Center(
+              child: GhostButton(
+                label: 'Save it again anyway',
+                onPressed: () => Navigator.of(sheetContext).pop(true),
+              ),
+            ),
+          ],
+        ),
+      );
+    });
+    return result ?? false;
   }
 
   Future<void> _showMatchSheet(RecognizedTrack track, {required String source}) async {
@@ -214,7 +312,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
     });
   }
 
-  Future<void> _showSavedSheet(RecognizedTrack track, SaveOutcome outcome) async {
+  Future<void> _showSavedSheet(RecognizedTrack track, SaveRecord record) async {
     await showStashSheet<void>(context, (sheetContext) {
       final c = sheetContext.stash;
       return Padding(
@@ -229,7 +327,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
               child: Icon(CupertinoIcons.checkmark, size: 26, color: c.primary),
             ),
             const SizedBox(height: 14),
-            Text('Saved to ${outcome.playlistName}',
+            Text('Saved to ${record.outcome.playlistName}',
                 textAlign: TextAlign.center, style: StashType.sheetTitle.copyWith(color: c.text)),
             const SizedBox(height: 4),
             Text('${track.title} · ${track.artist}',
@@ -253,7 +351,25 @@ class _CaptureScreenState extends State<CaptureScreen> {
             ),
             const SizedBox(height: 14),
             PrimaryButton(label: 'Done', onPressed: () => Navigator.of(sheetContext).pop()),
-            const SizedBox(height: 8),
+            const SizedBox(height: 2),
+            Center(
+              child: GhostButton(
+                label: 'Undo',
+                icon: CupertinoIcons.arrow_uturn_left,
+                color: c.muted,
+                onPressed: () async {
+                  final navigator = Navigator.of(sheetContext);
+                  try {
+                    await widget.app.removeEntry(record.entry);
+                    navigator.pop();
+                    if (mounted) showStashAlert(context, 'Removed from ${record.outcome.playlistName}.');
+                  } on StashApiError catch (error) {
+                    if (mounted) showStashAlert(context, error.message);
+                  }
+                },
+              ),
+            ),
+            const SizedBox(height: 6),
             Text(
               widget.app.autoAdd
                   ? 'Auto-add is on, so next time it saves without asking.'

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -19,7 +20,7 @@ const String kSupabaseAnonKey =
 /// project's redirect allow list before the round trip can complete.
 const String kAuthRedirect = 'stash://auth-callback';
 
-class AppState extends ChangeNotifier {
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
   AppState({StashApi? api}) : api = api ?? StashApi();
 
   final StashApi api;
@@ -32,6 +33,10 @@ class AppState extends ChangeNotifier {
   bool seenWelcome = false;
   bool connecting = false;
   String? connectionError;
+
+  /// A link handed over by the Android share sheet, waiting for the Capture screen.
+  String? pendingSharedLink;
+  static const MethodChannel _shareChannel = MethodChannel('stash/share');
 
   SharedPreferences? _prefs;
   StreamSubscription<AuthState>? _authSub;
@@ -77,6 +82,47 @@ class AppState extends ChangeNotifier {
     ready = true;
     notifyListeners();
     await _startAuth();
+    await _startShareIntake();
+  }
+
+  /// Android share sheet: a Reel or YouTube link shared into Stash.
+  /// The activity holds the text and hands it over through a channel; the app
+  /// asks on launch and again whenever it comes back to the foreground.
+  Future<void> _startShareIntake() async {
+    WidgetsBinding.instance.addObserver(this);
+    await _pollSharedText();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _pollSharedText();
+  }
+
+  Future<void> _pollSharedText() async {
+    try {
+      final text = await _shareChannel.invokeMethod<String>('getInitialSharedText');
+      if (text != null && text.trim().isNotEmpty) _takeShared(text);
+    } catch (_) {
+      // Sharing is a convenience; the app works without it.
+    }
+  }
+
+  void _takeShared(String raw) {
+    final trimmed = raw.trim();
+    final match = RegExp(r'https?://\S+').firstMatch(trimmed);
+    final link = match?.group(0) ?? trimmed;
+    final lower = link.toLowerCase();
+    if (lower.contains('instagram.com') || lower.contains('youtube.com') || lower.contains('youtu.be')) {
+      pendingSharedLink = link;
+      notifyListeners();
+    }
+  }
+
+  /// Hands the waiting shared link to the caller once.
+  String? takePendingSharedLink() {
+    final link = pendingSharedLink;
+    pendingSharedLink = null;
+    return link;
   }
 
   Future<void> _startAuth() async {
@@ -183,7 +229,7 @@ class AppState extends ChangeNotifier {
   Future<RecognizedTrack> recognize(String url) => api.recognize(url);
 
   /// Saves a recognised track. Returns the playlist name Spotify reported.
-  Future<SaveOutcome> saveTrack(RecognizedTrack track, {String source = 'Link'}) async {
+  Future<SaveRecord> saveTrack(RecognizedTrack track, {String source = 'Link'}) async {
     final token = await _validToken();
     if (token == null) {
       throw StashApiError('Connect Spotify first, then this saves in one tap.');
@@ -200,7 +246,7 @@ class AppState extends ChangeNotifier {
       _persistSpotify();
       outcome = await api.saveTrack(accessToken: refreshed.accessToken, trackId: track.trackId);
     }
-    await addEntry(StashEntry(
+    final entry = StashEntry(
       trackId: track.trackId,
       title: track.title,
       artist: track.artist,
@@ -210,8 +256,17 @@ class AppState extends ChangeNotifier {
       spotifyUrl: track.spotifyUrl,
       genre: outcome.genre,
       playlistName: outcome.playlistName,
-    ));
-    return outcome;
+    );
+    await addEntry(entry);
+    return SaveRecord(outcome: outcome, entry: entry);
+  }
+
+  /// The stash already holding this Spotify track, if there is one.
+  StashEntry? entryFor(String trackId) {
+    for (final entry in history) {
+      if (entry.trackId == trackId) return entry;
+    }
+    return null;
   }
 
   Future<void> addEntry(StashEntry entry) async {
@@ -273,6 +328,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authSub?.cancel();
     api.dispose();
     super.dispose();
