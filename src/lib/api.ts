@@ -47,6 +47,26 @@ const isSpaFallbackResponse = (response: Response): boolean => {
   return response.ok && contentType.includes('text/html');
 };
 
+/**
+ * Read the backend's own explanation of a failed request.
+ *
+ * FastAPI puts it in `detail`. The recognizer returns three different 422
+ * messages (photo or carousel, not public, no audio) and a real 429 message;
+ * replacing them with one generic sentence told the user the wrong thing.
+ */
+async function readErrorDetail(response: Response): Promise<string | null> {
+  try {
+    const data = await response.json();
+    const detail = data?.detail;
+    if (typeof detail === 'string' && detail.trim()) return detail.trim();
+    if (Array.isArray(detail) && typeof detail[0]?.msg === 'string') return detail[0].msg.trim();
+    if (typeof data?.error === 'string' && data.error.trim()) return data.error.trim();
+  } catch {
+    // Not JSON, or an empty body: fall through to the caller's fallback text.
+  }
+  return null;
+}
+
 async function fetchBackend(path: string, init?: RequestInit): Promise<Response> {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const candidates = resolvedBackendBase
@@ -236,8 +256,12 @@ export const api = {
         if (isWakeUpStatus(response.status) || (isHuggingFaceBackend(response.url) && response.status === 429)) {
           throw new Error('The recognition backend is waking up right now. Give it a few seconds, then try again.');
         }
+        const backendDetail = await readErrorDetail(response);
         if (response.status === 422) {
-          throw new Error("Instagram likely blocked this download or the server cookies are expired. Try a public post, refresh cookies, or use a YouTube link.");
+          throw new Error(backendDetail || "Instagram likely blocked this download or the server cookies are expired. Try a public post, refresh cookies, or use a YouTube link.");
+        }
+        if (response.status === 429) {
+          throw new Error(backendDetail || 'Daily limit reached. Try again tomorrow, or upgrade to Pro for unlimited access.');
         }
         throw new Error(`Backend Error: ${response.status} ${response.statusText}`);
       }
@@ -472,33 +496,32 @@ export const api = {
     if (error) throw error;
   },
 
+  // A failed Spotify delete must surface as an error: swallowing it here is what
+  // let the app delete the Stash row and toast "removed from Spotify" while the
+  // song was still in the user's library.
   async removeFromSpotify(trackId: string, playlistId?: string): Promise<void> {
     const token = await this.getSpotifyToken();
     if (!token) {
-      logger.warn('No Spotify token, skipping Spotify deletion');
-      return;
+      throw new Error('Spotify session expired. Connect Spotify again.');
     }
 
-    try {
-      const response = await fetchBackend('/remove_track', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token,
-          track_id: trackId,
-          playlist_id: playlistId || '1'
-        })
-      });
+    const response = await fetchBackend('/remove_track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token,
+        track_id: trackId,
+        playlist_id: playlistId || '1'
+      })
+    });
 
-      if (!response.ok) {
-        throw new Error(`Failed to remove from Spotify: ${response.status}`);
-      }
-
-      logger.log('Successfully removed from Spotify');
-    } catch (error) {
-      logger.error('Error removing from Spotify:', error);
-      // Don't throw - we still want to delete from history even if Spotify fails
+    if (!response.ok) {
+      const detail = await readErrorDetail(response);
+      logger.error(`Spotify removal failed (${response.status}):`, detail);
+      throw new Error(detail || `Spotify did not remove this song (${response.status}), so it was left in Stash.`);
     }
+
+    logger.log('Successfully removed from Spotify');
   },
 
   async updateUserPreferences(prefs: UserPreferences): Promise<void> {

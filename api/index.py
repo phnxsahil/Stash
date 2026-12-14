@@ -639,6 +639,28 @@ class RefreshTokenRequest(BaseModel):
     refresh_token: str
 
 
+SPOTIFY_SESSION_EXPIRED = "Spotify session expired. Connect Spotify again."
+
+# Spotify's wording for a token that is no longer usable. Checked against the
+# message text because spotipy does not raise a distinct class for it.
+_DEAD_TOKEN_MARKERS = (
+    "missing/invalid/expired access token",
+    "the access token expired",
+    "invalid access token",
+    "http status: 401",
+)
+
+def _spotify_token_is_dead(error: Exception) -> bool:
+    """True only when Spotify rejected the caller's token, not on our own faults.
+
+    A dead token is the user's to fix by signing in again, so it must not be
+    reported as a server crash.
+    """
+    if getattr(error, "http_status", None) == 401:
+        return True
+    text = str(error).lower()
+    return any(marker in text for marker in _DEAD_TOKEN_MARKERS)
+
 @app.post("/refresh_token")
 def refresh_spotify_token(request: RefreshTokenRequest) -> dict:
     """Trade a Spotify refresh token for a fresh access token.
@@ -678,7 +700,7 @@ def refresh_spotify_token(request: RefreshTokenRequest) -> dict:
         # which is a deploy problem, not an expired user session.
         if body.get("error") == "invalid_client":
             raise HTTPException(status_code=503, detail="Spotify credentials on the server are wrong. Check SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET.")
-        raise HTTPException(status_code=401, detail="Spotify session expired. Connect Spotify again.")
+        raise HTTPException(status_code=401, detail=SPOTIFY_SESSION_EXPIRED)
 
     payload = res.json()
     return {
@@ -787,39 +809,59 @@ def save_track_to_spotify(request: SaveWebTrackRequest) -> dict:
         }
 
     except Exception as e:
+        if _spotify_token_is_dead(e):
+            logger.warning("Save rejected: Spotify token is no longer valid: %s", e)
+            raise HTTPException(status_code=401, detail=SPOTIFY_SESSION_EXPIRED)
         logger.error("Save Error: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/remove_track")
 def remove_track_from_spotify(request: RemoveTrackRequest) -> dict:
-    """Remove track from Spotify library and/or playlist."""
+    """Remove track from Spotify library and/or playlist.
+
+    This used to return {"success": True} even when every Spotify call had
+    thrown, so the app deleted the Stash row and told the user the song was
+    gone while it was still in their Spotify library. A failed delete now
+    fails the request.
+    """
     logger.debug("Removing Track: %s from Playlist: %s", request.track_id, request.playlist_id)
-    
+
+    user_sp = spotipy.Spotify(auth=request.token)
+    failed_targets = []
+
+    # Always remove from Liked Songs
     try:
-        # Initialize User Context
-        user_sp = spotipy.Spotify(auth=request.token)
-        
-        # Always remove from Liked Songs
-        try:
-            user_sp.current_user_saved_tracks_delete([request.track_id])
-            logger.debug("Removed from Liked Songs")
-        except Exception as e:
-            # Song might not be in liked songs, that's okay
-            logger.debug("Not in Liked Songs: %s", e)
-        
-        # If playlist_id provided and not "1" (Liked Songs), also remove from that playlist
-        if request.playlist_id and request.playlist_id != '1' and request.playlist_id != 'smart_sort':
-            try:
-                user_sp.playlist_remove_all_occurrences_of_items(
-                    request.playlist_id, 
-                    [f"spotify:track:{request.track_id}"]
-                )
-                logger.debug("Removed from playlist: %s", request.playlist_id)
-            except Exception as e:
-                logger.debug("Playlist removal failed: %s", e)
-        
-        return {"success": True}
-    
+        user_sp.current_user_saved_tracks_delete([request.track_id])
+        logger.debug("Removed from Liked Songs")
     except Exception as e:
-        logger.error("Remove Error: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        if _spotify_token_is_dead(e):
+            logger.warning("Remove rejected: Spotify token is no longer valid: %s", e)
+            raise HTTPException(status_code=401, detail=SPOTIFY_SESSION_EXPIRED)
+        logger.error("Liked Songs removal failed: %s", e)
+        failed_targets.append("Liked Songs")
+
+    # If playlist_id provided and not "1" (Liked Songs), also remove from that playlist
+    if request.playlist_id and request.playlist_id != '1' and request.playlist_id != 'smart_sort':
+        try:
+            user_sp.playlist_remove_all_occurrences_of_items(
+                request.playlist_id,
+                [f"spotify:track:{request.track_id}"]
+            )
+            logger.debug("Removed from playlist: %s", request.playlist_id)
+        except Exception as e:
+            if _spotify_token_is_dead(e):
+                logger.warning("Remove rejected: Spotify token is no longer valid: %s", e)
+                raise HTTPException(status_code=401, detail=SPOTIFY_SESSION_EXPIRED)
+            logger.error("Playlist removal failed: %s", e)
+            failed_targets.append("that playlist")
+
+    if failed_targets:
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "Spotify did not remove this song from " + " or ".join(failed_targets) +
+                ". It is still in your library, so it was left in Stash too."
+            ),
+        )
+
+    return {"success": True}
