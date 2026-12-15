@@ -406,16 +406,41 @@ def _remember_download_error(url: str, message: str) -> None:
 
 
 def _download_failure_detail(url: str) -> str:
-    """Turn the last yt-dlp error for this URL into something a person can act on."""
+    """Turn the last yt-dlp error for this URL into something a person can act on.
+
+    The old fallback said "Instagram might be blocking the request" for every
+    platform, so a YouTube failure arrived as a message about Instagram. Name the
+    site the person actually used, and say what would change the outcome.
+    """
     raw = (_download_errors.get(url) or '').lower()
+    is_youtube = 'youtube.com' in url or 'youtu.be' in url
+    is_instagram = 'instagram.com' in url
+
     if 'no video in this post' in raw:
         return 'That Instagram link has no video - it is a photo or carousel post.'
     if 'obtain file audio codec' in raw or 'no audio' in raw:
         return 'That video has no audio track, so there is nothing to identify.'
+    if 'private video' in raw or 'video unavailable' in raw or 'has been removed' in raw:
+        return 'That video is private, removed, or not available from this server.'
     if 'empty media response' in raw or 'restricted' in raw or 'login' in raw:
+        if is_youtube:
+            return ('YouTube asked for a sign-in for that video, which usually means '
+                    'it is age-restricted or locked to another region.')
         return ('That Instagram post is not public. Instagram only serves it to a '
                 'logged-in account (private, deleted or age-restricted).')
-    return 'Could not download audio. Instagram might be blocking the request. Try a different link.'
+    if 'timed out' in raw or 'timeout' in raw:
+        return 'The download timed out before the audio arrived. Try that link again.'
+
+    if is_youtube:
+        return ('YouTube did not give us the audio for that link. Try another link, '
+                'or check that the video still plays in a browser.')
+    if is_instagram:
+        if not settings.YTDLP_COOKIES_INSTAGRAM:
+            return ('Instagram needs a signed-in session and this server has no '
+                    'Instagram cookies configured yet.')
+        return ('Instagram refused our saved session, which usually means the cookies '
+                'have expired. Try another link, or refresh the cookies.')
+    return 'Could not download audio from that link. Try a different link.'
 
 def download_audio(url: str, start: float = 0.0) -> Optional[str]:
     """Downloads an 8s audio window starting at `start` seconds.
